@@ -246,7 +246,16 @@ async function touchStreak(env, meId, otherId, now) {
   if (count > s.count) await awardStreakBadges(env, [a, b], count, now);
   return { count, best, total_days: total, done_today: done };
 }
-const PLANNED = { "/api/notifications": 3, "/api/orya": 6, "/api/live": 7 };
+// ---- Llamadas y transmisiones (el video y el audio van directo entre las personas; el servidor solo las ayuda a encontrarse)
+const RING_MS = 45e3, SEEN_MS = 20e3, HOST_GONE_MS = 60e3, LIVE_MAX = 8, LIVE_MIN_AGE = 16, EDIT_MS = 15 * 60e3;
+const rtcConfig = (env) => ({ iceServers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }, ...(env.TURN_URLS ? [{ urls: String(env.TURN_URLS).split(","), username: env.TURN_USERNAME, credential: env.TURN_CREDENTIAL }] : [])] });
+const mmss = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+async function logCall(env, c, text) {
+  const [a, b] = pairKey(c.caller_id, c.callee_id), conv = await env.DB.prepare("SELECT id FROM nv_convs WHERE direct_key=?").bind(a + ":" + b).first(), now = Date.now();
+  if (!conv) return;
+  await env.DB.batch([env.DB.prepare("INSERT INTO nv_messages (id,conv_id,sender_id,body,created_at) VALUES (?,?,?,?,?)").bind(crypto.randomUUID(), conv.id, c.caller_id, text, now), env.DB.prepare("UPDATE nv_convs SET updated_at=? WHERE id=?").bind(now, conv.id)]);
+}
+const PLANNED = { "/api/notifications": 3, "/api/orya": 6 };
 
 export default {
   async fetch(req, env) {
@@ -367,6 +376,12 @@ export default {
           env.DB.prepare("DELETE FROM nv_conv_members WHERE conv_id IN (SELECT c.id FROM nv_convs c JOIN nv_conv_members m ON m.conv_id=c.id WHERE c.kind='direct' AND m.user_id=?)").bind(me.id),
           env.DB.prepare("DELETE FROM nv_conv_members WHERE user_id=?").bind(me.id),
           env.DB.prepare("DELETE FROM nv_convs WHERE id NOT IN (SELECT conv_id FROM nv_conv_members)"),
+          env.DB.prepare("DELETE FROM nv_message_edits WHERE message_id NOT IN (SELECT id FROM nv_messages)"),
+          env.DB.prepare("DELETE FROM nv_calls WHERE caller_id=? OR callee_id=?").bind(me.id, me.id),
+          env.DB.prepare("DELETE FROM nv_signals WHERE from_id=? OR to_id=?").bind(me.id, me.id),
+          env.DB.prepare("DELETE FROM nv_live_chat WHERE user_id=? OR live_id IN (SELECT id FROM nv_lives WHERE host_id=?)").bind(me.id, me.id),
+          env.DB.prepare("DELETE FROM nv_live_viewers WHERE user_id=? OR live_id IN (SELECT id FROM nv_lives WHERE host_id=?)").bind(me.id, me.id),
+          env.DB.prepare("DELETE FROM nv_lives WHERE host_id=?").bind(me.id),
           env.DB.prepare("DELETE FROM nv_privacy WHERE user_id=?").bind(me.id),
           env.DB.prepare("DELETE FROM nv_comment_likes WHERE user_id=? OR comment_id IN (SELECT id FROM nv_comments WHERE user_id=? OR post_id IN (SELECT id FROM nv_posts WHERE user_id=?) OR parent_id IN (SELECT id FROM nv_comments WHERE user_id=?))").bind(me.id, me.id, me.id, me.id),
           env.DB.prepare("DELETE FROM nv_comment_reports WHERE reporter_id=? OR comment_id IN (SELECT id FROM nv_comments WHERE user_id=? OR post_id IN (SELECT id FROM nv_posts WHERE user_id=?) OR parent_id IN (SELECT id FROM nv_comments WHERE user_id=?))").bind(me.id, me.id, me.id, me.id),
@@ -1003,11 +1018,11 @@ export default {
         const mem = await membersOf(c.id), others = mem.filter((x) => x.id !== me.id);
         if (c.kind === "direct" && others[0] && (await blockedPair(others[0].id))) return fail(404, "not_found", "La conversación no existe");
         const before = Number(url.searchParams.get("before")) || null, after = Number(url.searchParams.get("after")) || null;
-        const { results } = await env.DB.prepare("SELECT m.id,m.sender_id,m.body,m.post_id,m.created_at,m.deleted,u.username,u.display_name,pr.avatar_id FROM nv_messages m JOIN nv_users u ON u.id=m.sender_id LEFT JOIN nv_profiles pr ON pr.user_id=u.id WHERE m.conv_id=?1 AND (?2 IS NULL OR m.created_at<?2) AND (?3 IS NULL OR m.created_at>?3) ORDER BY m.created_at DESC LIMIT 40").bind(c.id, before, after).all();
+        const { results } = await env.DB.prepare("SELECT m.id,m.sender_id,m.body,m.post_id,m.created_at,m.deleted,e.edited_at,u.username,u.display_name,pr.avatar_id FROM nv_messages m JOIN nv_users u ON u.id=m.sender_id LEFT JOIN nv_profiles pr ON pr.user_id=u.id LEFT JOIN nv_message_edits e ON e.message_id=m.id WHERE m.conv_id=?1 AND (?2 IS NULL OR m.created_at<?2) AND (?3 IS NULL OR m.created_at>?3) ORDER BY m.created_at DESC LIMIT 40").bind(c.id, before, after).all();
         const messages = [];
         for (const r of results) {
           const rest = mem.filter((x) => x.id !== r.sender_id), readBy = rest.filter((x) => x.last_read_at >= r.created_at).length;
-          messages.push({ id: r.id, username: r.username, display_name: r.display_name, avatar_id: r.avatar_id || null, mine: r.sender_id === me.id, body: r.deleted ? "" : r.body, deleted: !!r.deleted, created_at: r.created_at,
+          messages.push({ id: r.id, username: r.username, display_name: r.display_name, avatar_id: r.avatar_id || null, mine: r.sender_id === me.id, body: r.deleted ? "" : r.body, deleted: !!r.deleted, edited: !!r.edited_at, created_at: r.created_at,
             post: !r.deleted && r.post_id ? ((await listPosts(env, me, { id: r.post_id }))[0] || { unavailable: true }) : null, read: rest.length > 0 && readBy === rest.length, read_by: readBy });
         }
         return out({ conversation: { id: c.id, kind: c.kind, title: c.kind === "direct" ? (others[0] ? others[0].display_name : "Conversación") : c.title, is_admin: c.role === "admin",
@@ -1126,6 +1141,188 @@ export default {
         const { results } = await env.DB.prepare("SELECT code,tier,earned_at FROM nv_badges WHERE user_id=? ORDER BY earned_at").bind(me.id).all();
         const best = (await env.DB.prepare("SELECT COALESCE(MAX(best),0) AS n FROM nv_streaks WHERE user_a=?1 OR user_b=?1").bind(me.id).first()).n, have = new Set(results.map((r) => r.code));
         return out({ badges: results, catalog: STREAK_BADGES.map(([n, tier, name]) => ({ code: "streak_" + n, category: "rachas", tier, name, need: n, progress: Math.min(best, n), earned: have.has("streak_" + n) })) });
+      }
+
+      // ---- Editar mensajes (durante 15 minutos)
+      if ((mt = p.match(/^\/api\/messages\/([0-9a-f-]{36})$/)) && m === "PATCH") {
+        const b = await readBody(req), text = String((b && b.body) || "").trim();
+        if (!text || text.length > 1000) return fail(400, "invalid_body", "Escribe un mensaje de hasta 1000 caracteres");
+        const r = await env.DB.prepare("SELECT id,created_at,deleted,post_id FROM nv_messages WHERE id=? AND sender_id=?").bind(mt[1], me.id).first();
+        if (!r || r.deleted) return fail(404, "not_found", "El mensaje no existe o no es tuyo");
+        if (Date.now() - r.created_at > EDIT_MS) return fail(403, "edit_expired", "Solo puedes editar un mensaje durante los primeros 15 minutos");
+        await env.DB.batch([env.DB.prepare("UPDATE nv_messages SET body=? WHERE id=?").bind(text, r.id), env.DB.prepare("INSERT OR REPLACE INTO nv_message_edits (message_id,edited_at) VALUES (?,?)").bind(r.id, Date.now())]);
+        return out({ ok: true, edited: true });
+      }
+
+      // ---- Llamadas 1 a 1
+      const expireCalls = () => env.DB.prepare("UPDATE nv_calls SET status='missed',ended_at=?1 WHERE status='ringing' AND created_at<?2").bind(Date.now(), Date.now() - RING_MS).run();
+      const myCall = (id) => env.DB.prepare("SELECT * FROM nv_calls WHERE id=? AND (caller_id=? OR callee_id=?)").bind(id, me.id, me.id).first();
+      const inCall = (uid) => env.DB.prepare("SELECT 1 FROM nv_calls WHERE status IN ('ringing','active') AND (caller_id=?1 OR callee_id=?1)").bind(uid).first();
+      const userCard = (uid) => env.DB.prepare("SELECT u.username,u.display_name,pr.avatar_id FROM nv_users u LEFT JOIN nv_profiles pr ON pr.user_id=u.id WHERE u.id=?").bind(uid).first();
+      if (p === "/api/rtc-config" && m === "GET") return out(rtcConfig(env));
+      if (p === "/api/calls" && m === "POST") {
+        if (!(await limit(env, "call:" + me.id, 30, 3600))) return fail(429, "rate_limited", "Has llamado muchas veces seguidas");
+        const b = await readBody(req), t = b && (await byName(b.username));
+        if (!t) return fail(404, "not_found", "Ese usuario no existe");
+        const er = await canMessage(env, me, t); if (er) return fail(er[0], er[1], er[2]);
+        await expireCalls();
+        if (await inCall(me.id)) return fail(409, "busy", "Ya estás en una llamada");
+        if (await inCall(t.id)) return fail(409, "busy", "Esa persona está en otra llamada");
+        const id = crypto.randomUUID(), kind = b.kind === "video" ? "video" : "audio";
+        await env.DB.prepare("INSERT INTO nv_calls (id,caller_id,callee_id,kind,status,created_at) VALUES (?,?,?,?,'ringing',?)").bind(id, me.id, t.id, kind, Date.now()).run();
+        return out({ call: { id, kind, status: "ringing" } }, 201);
+      }
+      if (p === "/api/calls/incoming" && m === "GET") {
+        await expireCalls();
+        const c = await env.DB.prepare("SELECT c.id,c.kind,c.caller_id,u.username,u.display_name,pr.avatar_id FROM nv_calls c JOIN nv_users u ON u.id=c.caller_id LEFT JOIN nv_profiles pr ON pr.user_id=u.id WHERE c.callee_id=?1 AND c.status='ringing' AND NOT EXISTS (SELECT 1 FROM nv_blocks bk WHERE (bk.blocker=?1 AND bk.blocked=c.caller_id) OR (bk.blocker=c.caller_id AND bk.blocked=?1)) ORDER BY c.created_at DESC LIMIT 1").bind(me.id).first();
+        return out({ call: c ? { id: c.id, kind: c.kind, from: { username: c.username, display_name: c.display_name, avatar_id: c.avatar_id || null } } : null });
+      }
+      if ((mt = p.match(/^\/api\/calls\/([0-9a-f-]{36})$/)) && m === "GET") {
+        await expireCalls();
+        const c = await myCall(mt[1]); if (!c) return fail(404, "not_found", "La llamada no existe");
+        const o = await userCard(c.caller_id === me.id ? c.callee_id : c.caller_id);
+        return out({ call: { id: c.id, kind: c.kind, status: c.status, is_caller: c.caller_id === me.id, answered_at: c.answered_at, with: { ...o, avatar_id: o.avatar_id || null } } });
+      }
+      if ((mt = p.match(/^\/api\/calls\/([0-9a-f-]{36})\/(answer|end)$/)) && m === "POST") {
+        await expireCalls();
+        const c = await myCall(mt[1]); if (!c) return fail(404, "not_found", "La llamada no existe");
+        const now = Date.now(), label = c.kind === "video" ? "🎥 Videollamada" : "📞 Llamada de voz";
+        if (mt[2] === "answer") {
+          if (c.callee_id !== me.id) return fail(404, "not_found", "La llamada no existe");
+          if (c.status !== "ringing") return fail(409, "not_ringing", "La llamada ya no está sonando");
+          const b = await readBody(req);
+          if (b && b.accept) { await env.DB.prepare("UPDATE nv_calls SET status='active',answered_at=? WHERE id=?").bind(now, c.id).run(); return out({ status: "active" }); }
+          await env.DB.prepare("UPDATE nv_calls SET status='declined',ended_at=? WHERE id=?").bind(now, c.id).run(); await logCall(env, c, label + " · sin respuesta");
+          return out({ status: "declined" });
+        }
+        if (c.status === "ringing") {
+          const st = c.caller_id === me.id ? "cancelled" : "declined";
+          await env.DB.prepare("UPDATE nv_calls SET status=?,ended_at=? WHERE id=?").bind(st, now, c.id).run(); await logCall(env, c, label + " · sin respuesta");
+          return out({ status: st });
+        }
+        if (c.status === "active") {
+          await env.DB.batch([env.DB.prepare("UPDATE nv_calls SET status='ended',ended_at=? WHERE id=?").bind(now, c.id), env.DB.prepare("DELETE FROM nv_signals WHERE room=?").bind(c.id)]);
+          await logCall(env, c, label + " · " + mmss(Math.round((now - c.answered_at) / 1000)));
+        }
+        return out({ status: "ended" });
+      }
+
+      // ---- Señales (ofertas, respuestas y rutas de conexión) para llamadas y transmisiones
+      const LIVE_ROOM = /^live:([0-9a-f-]{36})$/;
+      if (p === "/api/signals" && m === "POST") {
+        if (!(await limit(env, "sig:" + me.id, 900, 60))) return fail(429, "rate_limited", "Demasiadas señales seguidas");
+        const b = await readBody(req); if (!b) return fail(400, "bad_request", "Solicitud no válida");
+        const room = String(b.room || ""), kind = String(b.kind || ""), data = String(b.data || ""), t = await byName(b.to);
+        if (!t || !["offer", "answer", "ice", "bye"].includes(kind) || data.length > 8000) return fail(400, "invalid_signal", "Señal no válida");
+        let allowed = false;
+        if (UUID.test(room)) {
+          const c = await env.DB.prepare("SELECT caller_id,callee_id FROM nv_calls WHERE id=? AND status IN ('ringing','active')").bind(room).first();
+          allowed = !!c && [c.caller_id, c.callee_id].includes(me.id) && [c.caller_id, c.callee_id].includes(t.id) && me.id !== t.id;
+        } else if (LIVE_ROOM.test(room)) {
+          const lid = room.slice(5), l = await env.DB.prepare("SELECT host_id FROM nv_lives WHERE id=? AND status='live'").bind(lid).first();
+          const joined = (uid) => env.DB.prepare("SELECT 1 FROM nv_live_viewers WHERE live_id=? AND user_id=? AND banned=0").bind(lid, uid).first();
+          allowed = !!l && ((l.host_id === me.id && !!(await joined(t.id))) || (l.host_id === t.id && !!(await joined(me.id))));
+        }
+        if (!allowed) return fail(403, "not_allowed", "No puedes enviar señales a esa sala");
+        await env.DB.batch([env.DB.prepare("DELETE FROM nv_signals WHERE created_at<?").bind(Date.now() - 10 * 60e3), env.DB.prepare("INSERT INTO nv_signals (room,from_id,to_id,kind,data,created_at) VALUES (?,?,?,?,?,?)").bind(room, me.id, t.id, kind, data, Date.now())]);
+        return out({ ok: true }, 201);
+      }
+      if (p === "/api/signals" && m === "GET") {
+        const room = url.searchParams.get("room") || "", after = Number(url.searchParams.get("after")) || 0;
+        const { results } = await env.DB.prepare("SELECT s.id,s.kind,s.data,u.username AS from_user FROM nv_signals s JOIN nv_users u ON u.id=s.from_id WHERE s.room=? AND s.to_id=? AND s.id>? ORDER BY s.id LIMIT 100").bind(room, me.id, after).all();
+        return out({ signals: results.map((r) => ({ id: r.id, kind: r.kind, data: r.data, from: r.from_user })), last: results.length ? results[results.length - 1].id : after });
+      }
+
+      // ---- LIVE (transmisiones en vivo, hasta 8 personas viendo por ahora)
+      const expireLives = () => env.DB.prepare("UPDATE nv_lives SET status='ended',ended_at=?1 WHERE status='live' AND host_seen<?2").bind(Date.now(), Date.now() - HOST_GONE_MS).run();
+      const liveRow = (id) => env.DB.prepare("SELECT l.*,u.username,u.display_name,pr.avatar_id FROM nv_lives l JOIN nv_users u ON u.id=l.host_id LEFT JOIN nv_profiles pr ON pr.user_id=u.id WHERE l.id=?").bind(id).first();
+      const liveOk = async (l) => !!l && (l.host_id === me.id || ((await canSeeUser(env, me, l.host_id)) && !(await blockedPair(l.host_id))));
+      const viewerCount = async (id) => (await env.DB.prepare("SELECT COUNT(*) AS n FROM nv_live_viewers WHERE live_id=? AND banned=0 AND last_seen>?").bind(id, Date.now() - SEEN_MS).first()).n;
+      const liveShape = async (l) => ({ id: l.id, title: l.title, status: l.status, chat_enabled: !!l.chat_enabled, created_at: l.created_at, is_host: l.host_id === me.id, viewers: await viewerCount(l.id), max_viewers: LIVE_MAX, host: { username: l.username, display_name: l.display_name, avatar_id: l.avatar_id || null } });
+      if (p === "/api/lives" && m === "POST") {
+        if (ageOf(me.birth_year) < LIVE_MIN_AGE) return fail(403, "minor_live", "Por seguridad, solo se puede transmitir en vivo desde los 16 años");
+        if (!(await limit(env, "live:" + me.id, 10, 86400))) return fail(429, "rate_limited", "Has iniciado muchas transmisiones hoy");
+        const b = await readBody(req), title = String((b && b.title) || "").trim();
+        if (title.length < 1 || title.length > 60) return fail(400, "invalid_title", "Ponle un título de hasta 60 caracteres");
+        await expireLives();
+        if (await env.DB.prepare("SELECT 1 FROM nv_lives WHERE host_id=? AND status='live'").bind(me.id).first()) return fail(409, "already_live", "Ya estás transmitiendo");
+        const id = crypto.randomUUID(), now = Date.now();
+        await env.DB.prepare("INSERT INTO nv_lives (id,host_id,title,status,created_at,host_seen) VALUES (?,?,?,'live',?,?)").bind(id, me.id, title, now, now).run();
+        return out({ live: await liveShape(await liveRow(id)) }, 201);
+      }
+      if (p === "/api/lives" && m === "GET") {
+        await expireLives();
+        const { results } = await env.DB.prepare(`SELECT l.id FROM nv_lives l WHERE l.status='live' AND (l.host_id=?1 OR (${CANSEE("?1", "l.host_id")} AND ${NOBLOCK("?1", "l.host_id")})) ORDER BY l.created_at DESC LIMIT 30`).bind(me.id).all();
+        const lives = []; for (const r of results) lives.push(await liveShape(await liveRow(r.id)));
+        return out({ lives });
+      }
+      if ((mt = p.match(/^\/api\/lives\/([0-9a-f-]{36})$/)) && (m === "GET" || m === "PATCH")) {
+        await expireLives(); const l = await liveRow(mt[1]);
+        if (!(await liveOk(l))) return fail(404, "not_found", "La transmisión no existe");
+        if (m === "GET") return out({ live: await liveShape(l) });
+        if (l.host_id !== me.id) return fail(403, "not_host", "Solo quien transmite puede cambiar esto");
+        const b = await readBody(req);
+        if (b && b.chat_enabled !== undefined) await env.DB.prepare("UPDATE nv_lives SET chat_enabled=? WHERE id=?").bind(b.chat_enabled ? 1 : 0, l.id).run();
+        return out({ live: await liveShape(await liveRow(l.id)) });
+      }
+      if ((mt = p.match(/^\/api\/lives\/([0-9a-f-]{36})\/(join|poll|chat|react|ban|end)$/))) {
+        await expireLives(); const l = await liveRow(mt[1]), act = mt[2], now = Date.now();
+        if (!(await liveOk(l))) return fail(404, "not_found", "La transmisión no existe");
+        const host = l.host_id === me.id, vrow = await env.DB.prepare("SELECT last_seen,banned FROM nv_live_viewers WHERE live_id=? AND user_id=?").bind(l.id, me.id).first();
+        if (act === "poll" && m === "GET") {
+          if (vrow && vrow.banned) return out({ banned: true, status: l.status });
+          if (host && l.status === "live") await env.DB.prepare("UPDATE nv_lives SET host_seen=? WHERE id=?").bind(now, l.id).run();
+          else if (vrow) await env.DB.prepare("UPDATE nv_live_viewers SET last_seen=? WHERE live_id=? AND user_id=?").bind(now, l.id, me.id).run();
+          const after = Number(url.searchParams.get("after")) || 0;
+          const { results } = await env.DB.prepare("SELECT c.id,c.kind,c.body,c.created_at,u.username,u.display_name,pr.avatar_id FROM nv_live_chat c JOIN nv_users u ON u.id=c.user_id LEFT JOIN nv_profiles pr ON pr.user_id=u.id WHERE c.live_id=? AND c.created_at>=? AND c.deleted=0 ORDER BY c.created_at LIMIT 60").bind(l.id, after).all();
+          const del = (await env.DB.prepare("SELECT id FROM nv_live_chat WHERE live_id=? AND deleted=1 AND created_at>?").bind(l.id, now - 5 * 60e3).all()).results.map((r) => r.id);
+          return out({ status: l.status, viewers: await viewerCount(l.id), chat_enabled: !!l.chat_enabled, chat: results.map((r) => ({ ...r, avatar_id: r.avatar_id || null, mine: r.username === me.username })), deleted_ids: del });
+        }
+        if (m !== "POST") return fail(404, "not_found", "Ruta no encontrada");
+        if (act === "join") {
+          if (!(await limit(env, "ljoin:" + me.id, 120, 3600))) return fail(429, "rate_limited", "Demasiados intentos");
+          if (l.status !== "live") return fail(409, "ended", "La transmisión ya terminó");
+          if (host) return fail(400, "self", "Eres quien transmite");
+          if (vrow && vrow.banned) return fail(403, "banned", "No puedes entrar a esta transmisión");
+          if (!(vrow && vrow.last_seen > now - SEEN_MS) && (await viewerCount(l.id)) >= LIVE_MAX) return fail(409, "full", "La transmisión está llena (máximo " + LIVE_MAX + " personas por ahora)");
+          await env.DB.prepare("INSERT INTO nv_live_viewers (live_id,user_id,last_seen) VALUES (?,?,?) ON CONFLICT(live_id,user_id) DO UPDATE SET last_seen=excluded.last_seen").bind(l.id, me.id, now).run();
+          return out({ ok: true, live: await liveShape(l), rtc: rtcConfig(env) });
+        }
+        if (act === "end") {
+          if (!host) return fail(403, "not_host", "Solo quien transmite puede terminarla");
+          await env.DB.batch([env.DB.prepare("UPDATE nv_lives SET status='ended',ended_at=? WHERE id=?").bind(now, l.id), env.DB.prepare("DELETE FROM nv_signals WHERE room=?").bind("live:" + l.id)]);
+          return out({ ok: true });
+        }
+        const b = await readBody(req); if (!b) return fail(400, "bad_request", "Solicitud no válida");
+        if (act === "ban") {
+          if (!host) return fail(403, "not_host", "Solo quien transmite puede expulsar");
+          const t = await byName(b.username); if (!t || t.id === me.id) return fail(404, "not_found", "Ese usuario no existe");
+          await env.DB.prepare("INSERT INTO nv_live_viewers (live_id,user_id,last_seen,banned) VALUES (?,?,0,1) ON CONFLICT(live_id,user_id) DO UPDATE SET banned=1").bind(l.id, t.id).run();
+          return out({ ok: true });
+        }
+        if (l.status !== "live") return fail(409, "ended", "La transmisión ya terminó");
+        if (!host && !vrow) return fail(403, "not_joined", "Entra a la transmisión primero");
+        if (vrow && vrow.banned) return fail(403, "banned", "No puedes participar en esta transmisión");
+        if (act === "chat") {
+          if (!l.chat_enabled && !host) return fail(403, "chat_off", "El chat está desactivado");
+          if (!(await limit(env, "lchat:" + me.id, 30, 60))) return fail(429, "rate_limited", "Vas muy rápido. Espera un momento");
+          const text = String(b.body || "").trim();
+          if (!text || text.length > 200) return fail(400, "invalid_body", "Escribe un mensaje de hasta 200 caracteres");
+          await env.DB.prepare("INSERT INTO nv_live_chat (id,live_id,user_id,kind,body,created_at) VALUES (?,?,?,'msg',?,?)").bind(crypto.randomUUID(), l.id, me.id, text, now).run();
+          return out({ ok: true }, 201);
+        }
+        if (act === "react") {
+          if (!EMOJIS.includes(b.emoji)) return fail(400, "invalid_emoji", "Reacción no válida");
+          if (!(await limit(env, "lreact:" + me.id, 60, 60))) return fail(429, "rate_limited", "Vas muy rápido");
+          await env.DB.prepare("INSERT INTO nv_live_chat (id,live_id,user_id,kind,body,created_at) VALUES (?,?,?,'react',?,?)").bind(crypto.randomUUID(), l.id, me.id, b.emoji, now).run();
+          return out({ ok: true }, 201);
+        }
+      }
+      if ((mt = p.match(/^\/api\/lives\/([0-9a-f-]{36})\/chat\/([0-9a-f-]{36})\/delete$/)) && m === "POST") {
+        const l = await liveRow(mt[1]);
+        if (!l || l.host_id !== me.id) return fail(403, "not_host", "Solo quien transmite puede borrar mensajes");
+        await env.DB.prepare("UPDATE nv_live_chat SET deleted=1 WHERE id=? AND live_id=?").bind(mt[2], l.id).run();
+        return out({ ok: true });
       }
 
       // ---- Perfiles ajenos, búsqueda y tendencias

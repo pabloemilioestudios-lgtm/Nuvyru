@@ -150,3 +150,31 @@ CREATE TABLE IF NOT EXISTS nv_streaks (
   paused INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, UNIQUE (user_a, user_b)
 );
 CREATE TABLE IF NOT EXISTS nv_badges (user_id TEXT NOT NULL, code TEXT NOT NULL, tier TEXT NOT NULL, earned_at INTEGER NOT NULL, PRIMARY KEY (user_id, code));
+
+-- Editar mensajes, llamadas 1 a 1 y transmisiones en vivo (video/audio punto a punto)
+CREATE TABLE IF NOT EXISTS nv_message_edits (message_id TEXT PRIMARY KEY, edited_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS nv_calls (
+  id TEXT PRIMARY KEY, caller_id TEXT NOT NULL, callee_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('audio','video')),
+  status TEXT NOT NULL CHECK (status IN ('ringing','active','ended','declined','missed','cancelled')),
+  created_at INTEGER NOT NULL, answered_at INTEGER, ended_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS nv_calls_callee ON nv_calls(callee_id, status);
+CREATE INDEX IF NOT EXISTS nv_calls_caller ON nv_calls(caller_id, status);
+CREATE TABLE IF NOT EXISTS nv_signals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
+  kind TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS nv_signals_to ON nv_signals(to_id, room, id);
+CREATE TABLE IF NOT EXISTS nv_lives (
+  id TEXT PRIMARY KEY, host_id TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('live','ended')),
+  chat_enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, host_seen INTEGER NOT NULL, ended_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS nv_lives_status ON nv_lives(status, created_at DESC);
+CREATE TABLE IF NOT EXISTS nv_live_viewers (
+  live_id TEXT NOT NULL, user_id TEXT NOT NULL, last_seen INTEGER NOT NULL, banned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (live_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS nv_live_chat (
+  id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'msg' CHECK (kind IN ('msg','react')),
+  body TEXT NOT NULL, created_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS nv_live_chat_live ON nv_live_chat(live_id, created_at);

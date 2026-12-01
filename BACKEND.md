@@ -128,4 +128,11 @@ Si una denuncia habla de un menor en peligro inmediato, contacta a las autoridad
 npx wrangler d1 execute orya-db --remote --command "SELECT r.id, r.priority, r.reason, r.details, c.body FROM nv_comment_reports r JOIN nv_comments c ON c.id=r.comment_id WHERE r.status='open' ORDER BY r.priority DESC, r.created_at LIMIT 20"
 ```
 
-> **Estado de la interfaz:** seguidores, cuentas privadas y comentarios están activos. Los mensajes y las rachas tienen servidor listo y probado, y la interfaz escrita, pero apagada (`const MSG=false` en `index.html`) hasta probarla de punta a punta.
+> **Estado de la interfaz:** seguidores, cuentas privadas, comentarios, mensajes, grupos y rachas están activos. Las rachas no tienen límite de días; en pantalla se abrevian (1K, 1M, 1B).
+
+## 14. Editar mensajes, llamadas y LIVE
+- **Editar mensajes:** durante 15 minutos; queda la marca "editado". Eliminar: para todos, en cualquier momento.
+- **Llamadas de voz y video 1 a 1:** el audio y el video van **directamente entre las dos personas** (WebRTC). El servidor solo ayuda a que se encuentren y guarda en el chat un registro con la duración. Solo se puede llamar a quien se puede escribir (respeta bloqueos y privacidad; los menores solo reciben llamadas de quienes siguen).
+- **LIVE:** quien transmite envía su video directo a cada espectador (hasta **8** personas por ahora), con chat, reacciones, contador de espectadores y moderación (borrar mensajes, expulsar, desactivar el chat). Solo desde los **16 años**. Una cuenta privada solo transmite a quienes la siguen. Si quien transmite desaparece 60 segundos, la transmisión se cierra sola.
+- **Más estabilidad en redes difíciles (recomendado):** por defecto se usan servidores STUN gratuitos, que funcionan en la mayoría de redes. Si alguna llamada no conecta (algunas redes de empresa o de datos móviles), añade un servidor TURN con estos secretos de Cloudflare: `npx wrangler secret put TURN_URLS`, `TURN_USERNAME` y `TURN_CREDENTIAL`. No hace falta tocar el código.
+- **Para más de 8 espectadores** hará falta un servicio de video de Cloudflare (Realtime o Stream), que es de pago.
