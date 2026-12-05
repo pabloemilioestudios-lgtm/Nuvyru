@@ -110,7 +110,7 @@ html[data-device=phone][data-orient=land] main{padding-top:3.4rem}
 .chip:disabled{opacity:.4;cursor:default}
 .toast{width:max-content;max-width:calc(100vw - 2rem);text-align:center}
 .av{overflow:hidden}.av img{width:100%;height:100%;object-fit:cover;display:block}
-.mwrap{margin:12px -14px;position:relative;background:var(--s2)}
+.mwrap{margin:12px -.875rem;position:relative;background:var(--s2)}
 .pm{display:block;width:100%;max-height:75vh;object-fit:contain}video.pm{background:#000}
 .car{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}.car::-webkit-scrollbar{display:none}.car .pm{flex:none;width:100%;scroll-snap-align:center}
 .cnt{position:absolute;top:.5rem;right:.5rem;background:#0008;color:#fff;border-radius:999px;padding:2px 10px;font-size:.75rem}
@@ -120,7 +120,7 @@ html[data-device=phone][data-orient=land] main{padding-top:3.4rem}
 .ai{position:relative;width:5rem;height:5rem;border-radius:.75rem;overflow:hidden;background:var(--s2)}.ai img,.ai video{width:100%;height:100%;object-fit:cover;display:block}
 .ai .pg{position:absolute;left:0;bottom:0;height:4px;background:var(--grad)}.ai .er{position:absolute;inset:0;display:grid;place-items:center;background:#ff5a1faa;color:#fff;font-weight:800;font-size:1.4rem}
 .ai button{position:absolute;top:2px;right:2px;width:1.4rem;height:1.4rem;border-radius:50%;background:#000a;color:#fff;font-size:.7rem;display:grid;place-items:center}
-.banner{height:9rem;margin:.75rem -14px 0;background-size:cover;background-position:center;background-color:var(--s2)}
+.banner{height:9rem;margin:.75rem -.875rem 0;background-size:cover;background-position:center;background-color:var(--s2)}
 .prow{display:flex;align-items:flex-end;justify-content:space-between;margin-top:-2.9rem;padding:0 .25rem .5rem}
 .pav{border:4px solid var(--bg);border-radius:50%;background:var(--bg);line-height:0}
 .stat{text-align:center;padding-bottom:.5rem}.stat b{display:block;font-size:1.1rem}.stat span{font-size:.75rem;color:var(--mute)}
@@ -190,6 +190,17 @@ body.cmode .fab,body.cmode .bar{display:none}
 .lvst{position:absolute;inset:0;display:grid;place-items:center;color:#fff;background:#000a;font-weight:600}.lvst:empty{display:none}
 .lvchat{max-height:30vh;overflow:auto;margin:.6rem 0 6.5rem}.lvm{padding:.25rem 0;font-size:.92rem}.lvm b{margin-right:.35rem}
 .lvin{flex-wrap:wrap;align-items:center}.lvr{display:flex;gap:.2rem;width:100%;justify-content:space-around}.lvr button{font-size:1.3rem}
+
+/* ajuste de pantalla: llamadas y lives */
+.cl .clw{height:100dvh;max-height:100dvh}
+.lvbox{aspect-ratio:auto;height:min(46dvh,34rem);width:100%}
+.lvbox video{object-fit:contain;background:#000}
+.lvchat{height:max(4.5rem,calc(54dvh - 15.5rem));max-height:none;margin:.6rem 0 7rem}
+@media (orientation:landscape) and (min-width:700px){.lvbox{height:min(56dvh,30rem)}.lvchat{height:max(4.5rem,calc(44dvh - 15rem))}}
+.cin{max-width:100vw}.lvin{padding-bottom:calc(.6rem + env(safe-area-inset-bottom,0))}
+.cmsgs{min-height:calc(100dvh - 12rem)}
+
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}html,body{overflow-x:hidden;overscroll-behavior-x:none}main{overflow-x:hidden}button,a,input,textarea,select{touch-action:manipulation}img,video{max-width:100%}
 </style>
 <script>
 (function(){var R=document.documentElement;
@@ -259,7 +270,7 @@ try{TOKEN=localStorage.getItem('nv-token')}catch(e){}
 async function api(path,o={}){const base=(window.NV||{}).API||'';if(!base||base.includes('TU-SUBDOMINIO'))throw new Error('Falta configurar la URL del backend en assets/config.js');
  const h={'Content-Type':'application/json'};if(TOKEN)h.Authorization='Bearer '+TOKEN;let res;
  try{res=await fetch(base+path,{method:o.method||'GET',headers:h,body:o.body?JSON.stringify(o.body):undefined})}catch(e){throw new Error('No se pudo conectar con el servidor')}
- let d={};try{d=await res.json()}catch(e){}if(!res.ok){const er=new Error(d.message||'Error inesperado');er.status=res.status;throw er}return d}
+ let d={};try{d=await res.json()}catch(e){}if(!res.ok){const old=d.error==='not_implemented'||d.message==='Ruta no encontrada';const er=new Error(old?'Tu servidor está desactualizado. Publica la última versión (npx wrangler deploy) y vuelve a intentarlo.':(d.message||'Error inesperado'));er.status=res.status;throw er}return d}
 async function loadFeed(){FERR=null;try{FEED=(await api(S.htab==='following'?'/api/posts?scope=following':'/api/posts')).posts}catch(e){FERR=e.message;FEED=[]}if(cur==='home')go('home')}
 let DL=0,sTimer,SET=null,SETE=null,BL=null,RP=null,SL=0,BLL=0,STG=null,STL=0,PS=null,PH=null,AR=null,ARH=null,ARL=0,SSEL=[],SA=null,SVW=null,FS=null,FSL=0,FQ=null,CMS=null,CV=null,CVL=0,CH=null,CHL=0,CHT=0,STK=null,BDG=null,NC=null,SHP=null;
 const findPosts=id=>[...(FEED||[]),...(PF||[]),...(VP||[]),...(EX||[]),...(SR&&SR.posts?SR.posts:[]),...(PO&&PO.id?[PO]:[])].filter(p=>p.id===id);
@@ -610,7 +621,7 @@ const _home=V.home;V.home=function(){const tabs=`<div class="chips"><button clas
 const NAV=[['home','Inicio','home'],['reels','Videos','reel'],['create','Crear','add'],['chat','Mensajes','msg'],['me','Perfil','me']];
 $('#bar').innerHTML=NAV.map((n,i)=>`<button style="--i:${i}" class="${n[0]==='create'?'vid':''}" data-go="${n[0]}">${ic(n[2])}${n[1]}</button>`).join('');
 let cur='',prev='';
-function go(k){if(!ME&&k!=='legal')k='auth';mini(false);closeViewer();if(LV&&!k.startsWith('live:'))leaveLive();const [b,arg]=k.split(':');const f=V[b]||V.home;cur=k;const v=$('#view');v.className=k!==prev?'enter':'';if(k!==prev)$('#main').scrollTop=0;if(k!==prev){if(b==='home'){FEED=null;FERR=null;if(ME)loadStories()}if(b==='me'||b==='user'){PF=null;PFE=null;PU=null;PS=null;PH=null}if(b==='archive'){AR=null;ARH=null}if(b==='people')FS=null;if(b==='requests')FQ=null;if(b==='streaks')STK=null;if(b==='conv')CH=null;if(b==='newchat')NC=null;if(b==='live'&&!arg)LVL=null;if(b==='chat'&&ME)loadConvs();if(b==='reels'){VP=null;VPE=null}if(b==='find'){EX=null;TR=null;SR=null;if(S.keepq)S.keepq=0;else S.q=''}if(b==='post')PO=undefined;if(b==='settings'&&arg==='blocked')BL=null;if(b==='editprofile')ED={display_name:ME.display_name||'',bio:ME.bio||'',website:ME.website||'',location:ME.location||'',pronouns:ME.pronouns||'',accent:ME.accent||'violet',avatar_id:ME.avatar_id||null,banner_id:ME.banner_id||null};if(b==='chat'||b==='thread'){PET=undefined;PERR=null}}
+function go(k){if(!ME&&k!=='legal')k='auth';mini(false);closeViewer();if(LV&&!k.startsWith('live:'))leaveLive();const [b,arg]=k.split(':');const f=V[b]||V.home;cur=k;const v=$('#view');v.classList.remove('enter');if(k!==prev){void v.offsetWidth;v.classList.add('enter')}if(k!==prev)$('#main').scrollTop=0;if(k!==prev){if(b==='home'){FEED=null;FERR=null;if(ME)loadStories()}if(b==='me'||b==='user'){PF=null;PFE=null;PU=null;PS=null;PH=null}if(b==='archive'){AR=null;ARH=null}if(b==='people')FS=null;if(b==='requests')FQ=null;if(b==='streaks')STK=null;if(b==='conv')CH=null;if(b==='newchat')NC=null;if(b==='live'&&!arg)LVL=null;if(b==='chat'&&ME)loadConvs();if(b==='reels'){VP=null;VPE=null}if(b==='find'){EX=null;TR=null;SR=null;if(S.keepq)S.keepq=0;else S.q=''}if(b==='post')PO=undefined;if(b==='settings'&&arg==='blocked')BL=null;if(b==='editprofile')ED={display_name:ME.display_name||'',bio:ME.bio||'',website:ME.website||'',location:ME.location||'',pronouns:ME.pronouns||'',accent:ME.accent||'violet',avatar_id:ME.avatar_id||null,banner_id:ME.banner_id||null};if(b==='chat'||b==='thread'){PET=undefined;PERR=null}}
  if(k!==prev)S.back=prev;prev=k;document.body.classList.toggle('vmode',b==='reels');document.body.classList.toggle('cmode',b==='conv'||(b==='live'&&!!arg));if(b!=='conv'&&CHT){clearInterval(CHT);CHT=0}v.innerHTML=f(arg);
  if(b==='reels'){const rs=$('.reels');if(rs){rs.addEventListener('scroll',()=>mini(true),{passive:true});const io=new IntersectionObserver(es=>es.forEach(x=>{const vd=x.target.querySelector('video');if(vd)x.isIntersecting?vd.play().catch(()=>{}):vd.pause()}),{root:rs,threshold:.6});rs.querySelectorAll('.reel').forEach(q=>io.observe(q))}}
 
