@@ -99,7 +99,7 @@ html[data-device=tablet] .feed{display:grid;grid-template-columns:1fr 1fr;gap:.7
 html[data-device=tablet] .feed .card,html[data-device=tv] .feed .card{margin:0}
 html[data-device=desktop] .wrap{max-width:44rem}
 html[data-device=desktop] .card:hover{border-color:var(--mute)}
-html[data-device=tv] .wrap,html[data-device=tv] .top>div{max-width:56rem;margin:0 auto}
+html[data-device=tv] .wrap,html[data-device=tv] .top>div{max-width:none;padding-left:3vw;padding-right:3vw}
 html[data-device=tv] .feed{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;align-items:start}
 html[data-device=tv] :focus{outline:.2rem solid #00cfff;outline-offset:.2rem}
 html[data-device=tv] button:focus{transform:scale(1.06)}
@@ -794,6 +794,4 @@ boot();
 </script>
 </body>
 </html>
-
-
 
